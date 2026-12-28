@@ -6,7 +6,7 @@ __General Rules__
 - Progress pings land every ~15s; final summaries include key counts and wiki links. If the bot runs in dry-run mode you will see a `[DRY RUN]` prefix.
 
 __Reference Lists (from `main.py`)__
-- `PAGE_TYPES`: `character`, `character_fs_skin`, `weapon`, `summon`, `class`, `class_skin`, `skin`, `npc`, `story_location`, `profile_stickers`, `profile_backgrounds`, `profile_other_characters`, `profile_favorite_art`, `profile_trophies`, `profile_trinkets`, `profile_frames`, `profile_designs`, `artifact`, `item`, `manatura`, `shield`, `skill_icons`, `bullet`, `advyrnture_gear`, `advyrnture_pal`.
+- `PAGE_TYPES`: `character`, `character_fs_skin`, `character_animation`, `weapon`, `summon`, `class`, `class_skin`, `skin`, `npc`, `story_location`, `profile_stickers`, `profile_backgrounds`, `profile_other_characters`, `profile_favorite_art`, `profile_trophies`, `profile_trinkets`, `profile_frames`, `profile_designs`, `artifact`, `item`, `manatura`, `shield`, `skill_icons`, `bullet`, `advyrnture_gear`, `advyrnture_pal`.
 - `ITEM_TYPES`: `article`, `normal`, `recycling`, `skillplus`, `evolution`, `lottery`, `npcaugment`, `set`, `ticket`, `campaign`, `npcarousal`, `memorial`.
 
 **/help**
@@ -21,12 +21,13 @@ Usage: `/help command:<optional>`
   - Invalid `command`: ephemeral error with matching command suggestions when available.
 
 **/imgupload**
-Usage: `/imgupload page_type:<character|character_fs_skin|weapon|summon|class|class_skin|skin|npc|story_location|profile_stickers|profile_backgrounds|profile_other_characters|profile_favorite_art|profile_trophies|profile_trinkets|profile_frames|profile_designs|artifact|item|manatura|shield|skill_icons|bullet|advyrnture_gear|advyrnture_pal> page_name:<Wiki Page Title> filter:<id>`
+Usage: `/imgupload page_type:<character|character_fs_skin|character_animation|weapon|summon|class|class_skin|skin|npc|story_location|profile_stickers|profile_backgrounds|profile_other_characters|profile_favorite_art|profile_trophies|profile_trinkets|profile_frames|profile_designs|artifact|item|manatura|shield|skill_icons|bullet|advyrnture_gear|advyrnture_pal> page_name:<Wiki Page Title> filter:<id>`
 - Purpose: Pull every image the upload scripts expect for a wiki page and push them to the correct file titles.
 - Inputs:
   - `page_type` - pick the asset family; determines which CDN paths are scanned.
     - `character` - if `{{Character}}` includes explicit `style_id` and it is `2` or higher, character asset downloads use CDN/canonical filenames with `_st<style_id>` appended after the variant suffix (for example `3040088000_01_st2.png`) to avoid overwriting default-style canonical files. Redirect naming remains unchanged. Character `profile` assets are uploaded as `npc_profile_<id><index>.png` with `<Name>_profile*.png` redirects and categories `[[Category:Character Images]]` then `[[Category:Profile Room Character Images]]`. This lighter mode excludes character `f_skin` and `s_skin`.
     - `character_fs_skin` - uploads only the character `f_skin` and `s_skin` asset families from the target `{{Character}}` id. `f_skin` uses canonical `npc_f_skin_*` filenames, `s_skin` uses canonical `npc_s_skin_*` filenames, and both probe the broader character-style element-skin suffix families.
+    - `character_animation` uploads only animation sheets to the wiki and scripts and the manifest to R2.
     - `skin` - also checks `npc/profile` Profile Room outfit images using skin-style `Npc profile <id><index>.png` canonicals, `<Skin>_(<Character>)_profile*.png` redirects, and categories `[[Category:Outfit Images]]` then `[[Category:Profile Room Outfit Images]]`.
     - `profile_stickers` (shown in Discord as `profile (stickers)`) - uploads Profile Room sticker images, square thumbnails, and icons from `{{ProfileRoom/Sticker/Row}}` rows and tags files with `[[Category:Profile Room Images]]` and `[[Category:Profile Room Sticker Images]]`.
     - `profile_backgrounds` (shown in Discord as `profile (backgrounds)`) - uploads Profile Room background images, square thumbnails, and icons from `{{ProfileRoom/Background/Row}}` rows, creates EN redirects, and tags files with `[[Category:Profile Room Images]]` and `[[Category:Profile Room Background Images]]`.
@@ -46,7 +47,7 @@ Usage: `/imgupload page_type:<character|character_fs_skin|weapon|summon|class|cl
   - `page_name` - target wiki page (1-100 chars; rejects control characters plus #, <, >, [, ], {, }, | so titles with &, !, ?, :, /, etc. are accepted). The bot trims whitespace before running.
   - `filter` - mandatory for `class_skin`; optional for Profile Room page types. For Profile Room uploads, it exact-matches the row `id` and uploads only that row; `all` processes the full table. Other page types ignore it.
 - Checks & Limits: role requirement, cooldown, and single-upload lock. Invalid names are rejected before any scripts run.
-- Output: background task reports "Downloading/Processing/Downloaded" states and ends with counts for images downloaded, uploaded, duplicated, failed, plus total URLs scanned. Wiki errors are echoed back in a code block.
+- Output: `character_animation` reports preparation and publishing progress, then sheet and script counts and manifest status. For static images, the background task reports "Downloading/Processing/Downloaded" states and ends with counts for images downloaded, uploaded, duplicated, failed, plus total URLs scanned. Wiki errors are echoed back in a code block.
 
 **/statusupload**
 Usage: `/statusupload status_id:<1438|status_1438|status_1438#> max_index:<1-100 (defaults 10)>`
@@ -219,10 +220,11 @@ Usage: `/synccommands`
 
 ## Character animation uploads
 
-`/imgupload page_type:character page_name:<Character page>` now also publishes the
-character's animations discovered from the game CDN and effects after the regular image scan. The
-`character_full` CLI flow inherits this behavior; profile-only and FS-skin-only
-scans do not run it. Existing roles, cooldown, lock, and Discord pacing are unchanged.
+Use `/imgupload page_type:character_animation page_name:<Character page>` or
+`python images.py character_animation "Character page"` to upload animations separately.
+The `character`, `character_full`, category, profile, and FS skin scans skip animations.
+Discord shows up to 25 page types at once. Type part of a name to find any type,
+including `artifact`.
 
 - Reads the NPC `id` and `style_id` from `{{Character}}` and probes the game CDN for
   animation manifests, then follows their spritesheet filenames. No third-party
@@ -237,8 +239,7 @@ scans do not run it. Existing roles, cooldown, lock, and Discord pacing are unch
 - `DRY_RUN=true` prepares and reports the animation package without wiki/R2 writes
   and does not require R2 credentials. Game downloads still require the proxy.
 - Missing required game assets are reported as failures;
-  no incomplete new manifest is published. The ordinary image scan may already
-  have completed before an animation failure.
+  no incomplete new manifest is published.
 
 Configure `R2_ENDPOINT_URL`, `R2_BUCKET`, and `R2_API_TOKEN` in the deployment
 secrets/environment, or a local `.env.r2` file (`R2_ENV_FILE` overrides its path).
@@ -261,5 +262,4 @@ the probes. Existing differing R2 manifests still stop rather than being overwri
 The upload summary includes sheets/scripts uploaded, existing, and planned counts
 and the final manifest status.
 
-Install the updated requirements and restart/redeploy the bot. No slash-command
-parameters changed, so no manual `/synccommands` is needed.
+Restart or redeploy the bot to sync page type autocomplete. Use `/synccommands` if the command definition is stale.

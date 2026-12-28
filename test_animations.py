@@ -290,17 +290,28 @@ class AnimationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.put("other/test.js", b"x", "text/javascript")
 
-    def test_character_integration_excludes_profile_subset(self):
-        owner = types.SimpleNamespace(
-            check_sp_asset=Mock(), check_character_animations=Mock()
-        )
-        WikiImages.check_character(owner, "page")
-        owner.check_character_animations.assert_called_once_with("page")
-        owner.check_character_animations.reset_mock()
-        WikiImages.check_character(
-            owner, "page", asset_sections=("profile",), include_character_extras=False
-        )
+    def test_static_character_scans_skip_animations(self):
+        owner = WikiImages.__new__(WikiImages)
+        owner.check_sp_asset = Mock()
+        owner.check_character_animations = Mock()
+        owner.wiki = types.SimpleNamespace(categories={"Characters": ["page"]})
+        owner.check_character("page")
+        owner.check_character_profile("page")
+        owner.check_character_fs_skin("page")
+        owner.check_character_full("page")
+        owner.check_characters("Characters")
+        self.assertEqual(owner.check_sp_asset.call_count, 7)
         owner.check_character_animations.assert_not_called()
+
+    @patch("animations.upload_character_animations")
+    def test_animation_only_uses_character_id_and_style(self, publish):
+        page = Mock()
+        page.text.return_value = "{{Character|id=3040120000|style_id=2}}"
+        owner = Mock()
+        result = WikiImages.check_character_animations(owner, page)
+        publish.assert_called_once_with(owner, "3040120000", 2)
+        self.assertIs(result, publish.return_value)
+        owner.check_sp_asset.assert_not_called()
 
 
 if __name__ == "__main__":

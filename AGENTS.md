@@ -998,8 +998,11 @@ Most changes should preserve existing command contracts, wiki filename conventio
 
 ## Character Animation Upload Contract
 
-- `check_character` owns animation publication for the full character scan, after
-  regular images. Profile-only and FS-skin-only scans do not publish animations.
+- Only `/imgupload page_type:character_animation` and `python images.py character_animation "Page"`
+  call `check_character_animations`. Regular, full, category, profile and FS skin scans skip animations.
+- Suggest `character_animation` immediately after `character_fs_skin` in page type autocomplete.
+  Filter by label or value and return up to 25 matches. Validate the selected value before cooldown.
+- Animation summaries report sheet and script counts and manifest status. Static scans report image counts only.
 - `animations.py`, `animation_assets.py`, `animation_download.py`, and
   `animation_r2.py` implement the same manifest format and canonical names as the
   bulk uploader. Discovery probes standard game CDN paths from the NPC ID/style and follows explicit game references; no third-party index dependency is allowed.

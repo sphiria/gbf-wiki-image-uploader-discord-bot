@@ -38,12 +38,13 @@ See `docs/discord-slash-command-reference.md` for Discord-ready copy you can pas
 Quick overview of the available slash commands:
 
 - `/help command:<optional>` — show a concise overview of all slash commands, or detailed help for one command. The `command` field autocompletes supported slash command names.
-- `/imgupload page_type:<type> page_name:<title>` — bulk-upload all images for a wiki page (types: character, character_fs_skin, weapon, summon, class, class_skin, skin, npc, story_location, profile_stickers, profile_backgrounds, profile_other_characters, profile_favorite_art, profile_trophies, profile_trinkets, profile_frames, profile_designs, artifact, item, manatura, shield, skill_icons, bullet, advyrnture_gear, advyrnture_pal).
+- `/imgupload page_type:<type> page_name:<title>` — bulk-upload all images for a wiki page (types: character, character_fs_skin, character_animation, weapon, summon, class, class_skin, skin, npc, story_location, profile_stickers, profile_backgrounds, profile_other_characters, profile_favorite_art, profile_trophies, profile_trinkets, profile_frames, profile_designs, artifact, item, manatura, shield, skill_icons, bullet, advyrnture_gear, advyrnture_pal).
   - `page_type:character` supports `{{Character|style_id=...}}` for explicit styles (`style_id >= 2`). Styled uploads use canonical CDN/wiki filenames with `_st<style_id>` after the variant index (for example `..._01_st2.png`) so they do not overwrite default-style canonicals. Redirect naming is unchanged. Character `profile` images use `npc_profile_<id><index>.png` canonicals, `<Name>_profile*.png` redirects, and categories `[[Category:Character Images]]` then `[[Category:Profile Room Character Images]]`. Character `f_skin` / `s_skin` uploads are excluded from this lighter mode.
   - `page_type:skin` also checks `npc/profile` Profile Room outfit images using skin-style `Npc profile <id><index>.png` canonicals, `<Skin>_(<Character>)_profile*.png` redirects, and categories `[[Category:Outfit Images]]` then `[[Category:Profile Room Outfit Images]]`.
   - `page_type:class_skin` checks gendered `leader/profile/<id>_<id_weapon>_<0|1>_01.png` Profile Room portraits when the matched `{{ClassSkin}}` has `id_weapon`. It uploads `Leader_profile_<id>_<id_weapon>_<0|1>_01.png`, creates weaponless `Leader_profile_<id>_<0|1>_01.png` and `<Skin> (Gran|Djeeta) profile.png` redirects, and applies `[[Category:Outfit Images]]`, `[[Category:Profile Room Images]]`, and `[[Category:Profile Room Outfit Images]]`. Other gendered class-skin families also create their expected canonical-style redirect with `id_weapon` omitted; square handling remains unchanged.
   - `page_type:item` reads every `{{Item}}` template's `id`, `asset_type`, and `name`; downloads from `/assets/item/<asset_type>/s/<id>.jpg` and `/m/<id>.jpg`; uploads as `item_<asset_type>_s/m_<id>.jpg`; creates `<Name>_square.jpg` / `<Name>_icon.jpg` redirects when `name` is present; and tags files with `[[Category:Item Images]]`.
   - `page_type:character_fs_skin` uploads only the character `f_skin` and `s_skin` asset families, including the heavier element-skin suffix coverage.
+  - `page_type:character_animation` uploads only animation sheets to the wiki and scripts and the manifest to R2.
   - `page_type:story_location` (shown in Discord as `story location`) uploads the `island_l` location header from `{{MainQuestTabs}}` or `{{EventTabs}}` using `location_id`, creates a redirect from `header_image` when it differs, and keeps duplicate images on the lowest base location id.
   - `page_type:profile_stickers` (shown in Discord as `profile (stickers)`) uploads Profile Room sticker images, square thumbnails, and icons from `{{ProfileRoom/Sticker/Row}}` rows and tags files with `[[Category:Profile Room Images]]` and `[[Category:Profile Room Sticker Images]]`.
   - `page_type:profile_backgrounds` (shown in Discord as `profile (backgrounds)`) uploads Profile Room background images, square thumbnails, and icons from `{{ProfileRoom/Background/Row}}` rows, creates EN redirects, and tags files with `[[Category:Profile Room Images]]` and `[[Category:Profile Room Background Images]]`.
@@ -80,10 +81,11 @@ Quick overview of the available slash commands:
 
 ## Character animation uploads
 
-`/imgupload page_type:character page_name:<Character page>` now also publishes the
-character's animations discovered from the game CDN and effects after the regular image scan. The
-`character_full` CLI flow inherits this behavior; profile-only and FS-skin-only
-scans do not run it. Existing roles, cooldown, lock, and Discord pacing are unchanged.
+Use `/imgupload page_type:character_animation page_name:<Character page>` or
+`python images.py character_animation "Character page"` to upload animations separately.
+The `character`, `character_full`, category, profile, and FS skin scans skip animations.
+Discord shows up to 25 page types at once. Type part of a name to find any type,
+including `artifact`.
 
 - Reads the NPC `id` and `style_id` from `{{Character}}` and probes the game CDN for
   animation manifests, then follows their spritesheet filenames. No third-party
@@ -98,8 +100,7 @@ scans do not run it. Existing roles, cooldown, lock, and Discord pacing are unch
 - `DRY_RUN=true` prepares and reports the animation package without wiki/R2 writes
   and does not require R2 credentials. Game downloads still require the proxy.
 - Missing required game assets are reported as failures;
-  no incomplete new manifest is published. The ordinary image scan may already
-  have completed before an animation failure.
+  no incomplete new manifest is published.
 
 Configure `R2_ENDPOINT_URL`, `R2_BUCKET`, and `R2_API_TOKEN` in the deployment
 secrets/environment, or a local `.env.r2` file (`R2_ENV_FILE` overrides its path).
@@ -125,5 +126,4 @@ the probes. Existing differing R2 manifests still stop rather than being overwri
 The upload summary includes sheets/scripts uploaded, existing, and planned counts
 and the final manifest status.
 
-Install the updated requirements and restart/redeploy the bot. No slash-command
-parameters changed, so no manual `/synccommands` is needed.
+Restart or redeploy the bot to sync page type autocomplete. Use `/synccommands` if the command definition is stale.
