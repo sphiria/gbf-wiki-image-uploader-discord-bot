@@ -88,6 +88,7 @@ DRY_RUN = os.getenv("DRY_RUN", "false").lower() in ("true", "1", "yes")
 PAGE_TYPE_CHOICES = [
     app_commands.Choice(name="character", value="character"),
     app_commands.Choice(name="character_fs_skin", value="character_fs_skin"),
+    app_commands.Choice(name="character_animation", value="character_animation"),
     app_commands.Choice(name="weapon", value="weapon"),
     app_commands.Choice(name="summon", value="summon"),
     app_commands.Choice(name="item", value="item"),
@@ -232,11 +233,11 @@ HELP_COMMAND_DETAILS = {
             "Usage: `/imgupload page_type:<type> page_name:<title> filter:<id>`",
             "- Purpose: Pull every image the upload scripts expect for a wiki page and upload them to canonical file titles.",
             "- Inputs:",
-            "  - `page_type` - chooses the asset family and CDN scan rules.",
+            "  - `page_type` - type to search all asset families, including those beyond the first 25 suggestions.",
             "  - `page_name` - target wiki page title.",
             "  - `filter` - required for `class_skin`; optional for Profile Room types where it exact-matches a row `id`.",
-            "- Notes: `character` supports explicit `style_id >= 2` and uploads animation sheets to the wiki plus scripts/manifests to R2; `character_fs_skin` handles only the heavy `f_skin` / `s_skin` families; `item` reads `{{Item}}` `id`/`asset_type`/`name` and tags files with `[[Category:Item Images]]`; `story_location` uploads `MainQuestTabs` / `EventTabs` island_l location headers; Profile Room types upload sticker, background, other-character, favorite-art, trophy, trinket, frame, or design rows.",
-            "- Output: progress plus downloaded/uploaded/duplicate/failed counts and wiki links.",
+            "- Notes: `character` supports explicit `style_id >= 2` for static images only; `character_animation` uploads animation sheets to the wiki plus scripts/manifests to R2; `character_fs_skin` handles only the heavy `f_skin` / `s_skin` families; `item` reads `{{Item}}` `id`/`asset_type`/`name` and tags files with `[[Category:Item Images]]`; `story_location` uploads `MainQuestTabs` / `EventTabs` island_l location headers; Profile Room types upload sticker, background, other-character, favorite-art, trophy, trinket, frame, or design rows.",
+            "- Output: animation progress, sheet and script counts, and manifest status for `character_animation`. Other types report image progress and counts.",
         ]),
     },
     "statusupload": {
@@ -1435,7 +1436,7 @@ async def run_wiki_upload(
                 wi._patch_page_save(page)
                 
             if status:
-                status["stage"] = "downloading"
+                status["stage"] = "animation_downloading" if page_type == "character_animation" else "downloading"
             
             # Set status callback for progress updates
             if status:
@@ -1451,6 +1452,10 @@ async def run_wiki_upload(
                 wi.check_character_full(page)
             elif page_type == 'character_fs_skin':
                 wi.check_character_fs_skin(page)
+            elif page_type == 'character_animation':
+                counts = wi.check_character_animations(page)
+                if status is not None:
+                    status["animation"] = counts
             elif page_type == 'weapon':
                 wi.check_weapon(page)
             elif page_type == 'summon':
@@ -1513,16 +1518,16 @@ async def run_wiki_upload(
         tee_stderr = TeeOutput(sys.stderr, stderr_buffer)
         
         # Add some console logging
-        print(f"🚀 Starting upload task for {page_type}: {page_name}")
+        print(f"Starting upload task for {page_type}: {page_name}")
         if DRY_RUN:
-            print("🧪 DRY RUN MODE - No actual uploads will be performed")
+            print("DRY RUN MODE - No actual uploads will be performed")
         
         with redirect_stdout(tee_stdout), redirect_stderr(tee_stderr):
             return_code = await asyncio.to_thread(upload_task)
         
         return return_code, stdout_buffer.getvalue(), stderr_buffer.getvalue()
     except Exception as e:
-        error_msg = f"❌ Upload task failed: {e}"
+        error_msg = f"Upload task failed: {e}"
         print(error_msg)
         return 1, "", str(e)
 
@@ -1895,15 +1900,14 @@ from discord import app_commands
 )
 @app_commands.checks.has_any_role(*ALLOWED_ROLES)  # only allow your roles
 @app_commands.describe(
-    page_type="Type of page",
+    page_type="Type to search all upload types",
     page_name="Wiki page name",
     page_filter="Filter id (required for class_skin; optional Profile Room row id)",
 )
 @app_commands.rename(page_filter="filter")
-@app_commands.choices(page_type=PAGE_TYPE_CHOICES)
 async def upload(
     interaction: discord.Interaction,
-    page_type: app_commands.Choice[str],
+    page_type: str,
     page_name: str,
     page_filter: str | None = None,
 ):
@@ -1918,6 +1922,14 @@ async def upload(
         )
         return
     
+    page_type = page_type.strip().casefold()
+    if page_type not in PAGE_TYPES:
+        await interaction.response.send_message(
+            "Unknown page type. Type part of its name and select a suggestion.",
+            ephemeral=True,
+        )
+        return
+
     is_valid, result = validate_page_name(page_name)
     if not is_valid:
         await interaction.response.send_message(result, ephemeral=True)
@@ -1925,13 +1937,13 @@ async def upload(
     page_name = result  # validated + stripped
 
     upload_filter = None
-    if page_type.value == "class_skin":
+    if page_type == "class_skin":
         is_valid_filter, filter_result = validate_class_skin_filter(page_filter or "")
         if not is_valid_filter:
             await interaction.response.send_message(filter_result, ephemeral=True)
             return
         upload_filter = filter_result
-    elif page_type.value.startswith("profile_") and page_filter:
+    elif page_type.startswith("profile_") and page_filter:
         is_valid_filter, filter_result = validate_profile_filter(page_filter)
         if not is_valid_filter:
             await interaction.response.send_message(filter_result, ephemeral=True)
@@ -1967,7 +1979,7 @@ async def upload(
     async with upload_lock:
         dry_run_prefix = "[DRY RUN] " if DRY_RUN else ""
         await interaction.response.send_message(
-            f"{dry_run_prefix}Upload started for `{display_target}` ({page_type.value}). This may take a while..."
+            f"{dry_run_prefix}Upload started for `{display_target}` ({page_type}). This may take a while..."
         )
         msg = await get_persistent_response_message(interaction)
 
@@ -1990,18 +2002,18 @@ async def upload(
                     total = status.get("animation_total", 0)
                     content = f"{dry_run_prefix}Publishing animation assets {done}/{total} for `{display_target}`... ({elapsed}s elapsed)"
                 elif status["stage"] == "downloading":
-                    content = f"{dry_run_prefix}Downloading images for `{display_target}` ({page_type.value})... ({elapsed}s elapsed)"
+                    content = f"{dry_run_prefix}Downloading images for `{display_target}` ({page_type})... ({elapsed}s elapsed)"
                 elif status["stage"] == "processing":
                     processed = status.get("processed", 0)
                     total = status.get("total", 0)
                     current_image = status.get("current_image", "")
-                    content = f"{dry_run_prefix}Processing {processed}/{total} images for `{display_target}` ({page_type.value}). Current: {current_image} ({elapsed}s elapsed)"
+                    content = f"{dry_run_prefix}Processing {processed}/{total} images for `{display_target}` ({page_type}). Current: {current_image} ({elapsed}s elapsed)"
                 elif status["stage"] == "downloaded":
                     successful = status.get("successful", 0)
                     failed = status.get("failed", 0)
-                    content = f"{dry_run_prefix}Downloaded {successful} images, {failed} failed for `{display_target}` ({page_type.value}). Starting processing... ({elapsed}s elapsed)"
+                    content = f"{dry_run_prefix}Downloaded {successful} images, {failed} failed for `{display_target}` ({page_type}). Starting processing... ({elapsed}s elapsed)"
                 else:
-                    content = f"{dry_run_prefix}Upload for `{display_target}` ({page_type.value}) still running... ({elapsed}s elapsed)"
+                    content = f"{dry_run_prefix}Upload for `{display_target}` ({page_type}) still running... ({elapsed}s elapsed)"
                 
                 msg = await edit_public_message(msg, content)
 
@@ -2009,7 +2021,7 @@ async def upload(
         updater_task = asyncio.create_task(progress_updater())
 
         return_code, stdout, stderr = await run_wiki_upload(
-            page_type.value,
+            page_type,
             page_name,
             status,
             filter_value=upload_filter,
@@ -2019,34 +2031,34 @@ async def upload(
         elapsed = int(time.time() - start_time)
 
         if return_code == 0:
-            # Create summary from final status
-            downloaded = status.get("successful", 0)
-            processed = status.get("processed", 0)
-            uploaded = status.get("uploaded", 0)
-            duplicates = status.get("duplicates", 0)
-            failed = status.get("failed", 0)
-            total_checked = status.get("total_urls", 0)
-            
-            summary = f"{dry_run_prefix}Upload completed for `{display_target}` ({page_type.value}) in {elapsed}s!\n"
-            summary += f"**Summary:**\n"
-            summary += f"• Images downloaded: {downloaded}\n"
-            summary += f"• Images uploaded: {uploaded}\n"
-            summary += f"• Images found as duplicates: {duplicates}\n"
-            summary += f"• Images processed: {processed}\n" 
-            summary += f"• Download failures: {failed}\n"
-            summary += f"• Total URLs checked: {total_checked}"
-            animation = status.get("animation")
-            if animation:
+            summary = f"{dry_run_prefix}Upload completed for `{display_target}` ({page_type}) in {elapsed}s!\n"
+            if page_type == "character_animation":
+                animation = status["animation"]
                 summary += (
-                    "\n**Animations:**\n"
+                    "**Animations:**\n"
                     f"• Sheets: {animation['sheets_uploaded']} uploaded, {animation['sheets_existing']} existing, {animation['sheets_planned']} planned\n"
                     f"• Scripts: {animation['scripts_uploaded']} uploaded, {animation['scripts_existing']} existing, {animation['scripts_planned']} planned\n"
                     f"• Manifest: {animation.get('manifest', 'not published')}"
                 )
-            
+            else:
+                downloaded = status.get("successful", 0)
+                processed = status.get("processed", 0)
+                uploaded = status.get("uploaded", 0)
+                duplicates = status.get("duplicates", 0)
+                failed = status.get("failed", 0)
+                total_checked = status.get("total_urls", 0)
+
+                summary += f"**Summary:**\n"
+                summary += f"• Images downloaded: {downloaded}\n"
+                summary += f"• Images uploaded: {uploaded}\n"
+                summary += f"• Images found as duplicates: {duplicates}\n"
+                summary += f"• Images processed: {processed}\n"
+                summary += f"• Download failures: {failed}\n"
+                summary += f"• Total URLs checked: {total_checked}"
+
             msg = await edit_public_message(msg, summary)
         else:
-            msg = await edit_public_message(msg, f"{dry_run_prefix}Upload failed for `{display_target}` ({page_type.value}) in {elapsed}s!")
+            msg = await edit_public_message(msg, f"{dry_run_prefix}Upload failed for `{display_target}` ({page_type}) in {elapsed}s!")
             # Show error details in Discord if there were errors
             if stderr.strip():
                 error_preview = stderr.strip()[:500]  # First 500 chars
@@ -2055,6 +2067,17 @@ async def upload(
     except Exception as e:
         elapsed = int(time.time() - start_time)
         msg = await edit_public_message(msg, f"Error while running script after {elapsed}s:\n```{e}```")
+
+
+@upload.autocomplete("page_type")
+async def upload_page_type_autocomplete(
+    interaction: discord.Interaction, current: str
+) -> list[app_commands.Choice[str]]:
+    query = current.strip().casefold()
+    return [
+        choice for choice in PAGE_TYPE_CHOICES
+        if query in choice.name.casefold() or query in choice.value.casefold()
+    ][:25]
 
 
 @bot.tree.command(

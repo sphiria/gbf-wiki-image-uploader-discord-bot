@@ -5144,9 +5144,6 @@ class WikiImages(object):
             include_character_extras=include_character_extras,
         )
 
-        if asset_sections is None and include_character_extras:
-            self.check_character_animations(page)
-
     def check_character_animations(self, page):
         from animations import upload_character_animations
 
@@ -8076,6 +8073,7 @@ def main():
         'character_profiles',
         'character_full',
         'character_fs_skin',
+        'character_animation',
         'npc',
         'skin',
         'story_location',
@@ -8202,6 +8200,12 @@ def main():
         wi.check_character_profile(wi.wiki.pages[page_name])
     elif mode == 'character_full':
         wi.check_character_full(wi.wiki.pages[sys.argv[2]])
+    elif mode == 'character_animation':
+        page_name = ' '.join(sys.argv[2:]).strip()
+        if not page_name:
+            print('Usage: python images.py character_animation <page name>')
+            return
+        wi.check_character_animations(wi.wiki.pages[page_name])
     elif mode == 'character_fs_skin':
         wi.check_character_fs_skin(wi.wiki.pages[sys.argv[2]])
     elif mode == 'npc':
