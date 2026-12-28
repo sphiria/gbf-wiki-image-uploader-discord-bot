@@ -59,6 +59,23 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Images", summary)
         self.assertNotIn("Total URLs", summary)
 
+    async def test_animation_failure_before_and_after_expiry(self):
+        self.interaction.followup.send = AsyncMock()
+        self.worker.check_character_animations.side_effect = ValueError("Missing sheet")
+        for elapsed in (30, 1500):
+            with self.subTest(elapsed=elapsed), patch.object(main, "time") as clock:
+                main.last_used.clear()
+                self.edit.reset_mock()
+                clock.time.side_effect = [100, 100, 100 + elapsed]
+                await main.upload.callback(self.interaction, "character_animation", "Vira")
+                self.edit.assert_awaited_once()
+                self.assertEqual(
+                    self.edit.await_args.args[1],
+                    f"Upload failed for `Vira` (character_animation) in {elapsed}s!"
+                    "\n\nError details:\n```\nError: Missing sheet\n```",
+                )
+                self.interaction.followup.send.assert_not_called()
+
     async def test_static_summary(self):
         await main.upload.callback(self.interaction, "character", "Vira")
         self.worker.check_character.assert_called_once_with(self.page)
@@ -75,3 +92,32 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.worker.ensure_proxy_ready.assert_called_once()
         self.worker.check_character_animations.assert_called_once_with(self.page)
         self.worker.check_character.assert_not_called()
+
+
+class PublicFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_stderr_only_edits_summary(self):
+        msg = AsyncMock()
+        await main.report_public_failure(msg, "Upload failed", " \n")
+        msg.edit.assert_awaited_once_with(content="Upload failed")
+
+    async def test_expired_interaction_uses_channel_message(self):
+        expired = discord.HTTPException(
+            Mock(status=401, reason="Unauthorized"),
+            {"code": 50027, "message": "Invalid Webhook Token"},
+        )
+        msg = AsyncMock(id=123)
+        msg.edit.side_effect = expired
+        refreshed = msg.channel.fetch_message.return_value
+        await main.report_public_failure(msg, "Upload failed", "x" * 501)
+        msg.channel.fetch_message.assert_awaited_once_with(123)
+        refreshed.edit.assert_awaited_once_with(
+            content="Upload failed\n\nError details:\n```\n" + "x" * 500 + "\n```"
+        )
+
+    async def test_reporting_failure_preserves_worker_error_in_logs(self):
+        msg = AsyncMock()
+        msg.edit.side_effect = OSError("Discord unavailable")
+        with self.assertLogs("main", level="ERROR") as logs:
+            await main.report_public_failure(msg, "Upload failed", "Missing sheet")
+        self.assertIn("Missing sheet", logs.output[0])
+        msg.edit.assert_awaited_once()
