@@ -1,4 +1,5 @@
 import os
+import logging
 import discord
 from discord import app_commands
 import io
@@ -448,6 +449,22 @@ async def edit_public_message(msg: discord.Message, content: str) -> discord.Mes
         refreshed = await channel.fetch_message(msg.id)
         await refreshed.edit(content=content)
         return refreshed
+
+async def report_public_failure(msg: discord.Message, summary: str, stderr: str) -> None:
+    """Keep the worker error on the persistent message even after interaction expiry."""
+    preview = stderr.strip()[:500]
+    content = summary
+    if preview:
+        content += f"\n\nError details:\n```\n{preview}\n```"
+
+    try:
+        await edit_public_message(msg, content)
+    except Exception as exc:
+        # Don't let a failed Discord edit replace the worker error in the outer handler.
+        logging.getLogger(__name__).error(
+            "Could not report worker failure to Discord (%s). %s", type(exc).__name__, content
+        )
+
 
 async def edit_or_followup_long_message_ephemeral(
     msg: discord.Message, interaction: discord.Interaction, content: str
@@ -2058,11 +2075,11 @@ async def upload(
 
             msg = await edit_public_message(msg, summary)
         else:
-            msg = await edit_public_message(msg, f"{dry_run_prefix}Upload failed for `{display_target}` ({page_type}) in {elapsed}s!")
-            # Show error details in Discord if there were errors
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]  # First 500 chars
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
+            await report_public_failure(
+                msg,
+                f"{dry_run_prefix}Upload failed for `{display_target}` ({page_type}) in {elapsed}s!",
+                stderr,
+            )
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -2215,15 +2232,11 @@ async def statusupload(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(
+            await report_public_failure(
                 msg,
-                content=(
-                    f"{dry_run_prefix}Status upload failed for `{cleaned_status_id}` in {elapsed}s!"
-                )
+                f"{dry_run_prefix}Status upload failed for `{cleaned_status_id}` in {elapsed}s!",
+                stderr,
             )
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -2389,13 +2402,11 @@ async def bannerupload(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(
+            await report_public_failure(
                 msg,
-                content=f"{dry_run_prefix}Banner upload failed for `{cleaned_banner_id}` in {elapsed}s!"
+                f"{dry_run_prefix}Banner upload failed for `{cleaned_banner_id}` in {elapsed}s!",
+                stderr,
             )
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -2653,10 +2664,11 @@ async def drawupdate(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(msg, f"{dry_run_prefix}Draw update failed in {elapsed}s.")
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
+            await report_public_failure(
+                msg,
+                f"{dry_run_prefix}Draw update failed in {elapsed}s.",
+                stderr,
+            )
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -2839,13 +2851,11 @@ async def promoupdate(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(
+            await report_public_failure(
                 msg,
-                content=f"{dry_run_prefix}Promo update failed for `{promo_type_value}` in {elapsed}s."
+                f"{dry_run_prefix}Promo update failed for `{promo_type_value}` in {elapsed}s.",
+                stderr,
             )
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -3021,10 +3031,11 @@ async def rateup(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(msg, f"{dry_run_prefix}Rate-up update failed in {elapsed}s.")
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
+            await report_public_failure(
+                msg,
+                f"{dry_run_prefix}Rate-up update failed in {elapsed}s.",
+                stderr,
+            )
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -3272,10 +3283,11 @@ async def risingrotation(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(msg, f"{dry_run_prefix}GBVSR rotation update failed in {elapsed}s.")
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
+            await report_public_failure(
+                msg,
+                f"{dry_run_prefix}GBVSR rotation update failed in {elapsed}s.",
+                stderr,
+            )
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -3550,16 +3562,12 @@ async def itemupload(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(
+            await report_public_failure(
                 msg,
-                content=(
-                    f"{dry_run_prefix}Item upload failed for `{cleaned_name}` "
-                    f"(type: `{item_type_value}`, ID: `{cleaned_id}`) in {elapsed}s!"
-                )
+                f"{dry_run_prefix}Item upload failed for `{cleaned_name}` "
+                f"(type: `{item_type_value}`, ID: `{cleaned_id}`) in {elapsed}s!",
+                stderr,
             )
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -3770,16 +3778,12 @@ async def eventupload(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(
+            await report_public_failure(
                 msg,
-                content=(
-                    f"{dry_run_prefix}Event upload failed for `{cleaned_event_name}` "
-                    f"(event id: `{cleaned_event_id}`, asset type: `{asset_type_value}`) in {elapsed}s!"
-                )
+                f"{dry_run_prefix}Event upload failed for `{cleaned_event_name}` "
+                f"(event id: `{cleaned_event_id}`, asset type: `{asset_type_value}`) in {elapsed}s!",
+                stderr,
             )
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
@@ -3937,16 +3941,12 @@ async def enemyupload(
 
             await edit_or_followup_long_message(msg, interaction, "\n".join(summary_lines))
         else:
-            msg = await edit_public_message(
+            await report_public_failure(
                 msg,
-                content=(
-                    f"{dry_run_prefix}Enemy upload failed for `{cleaned_enemy_id}` "
-                    f"in {elapsed}s!"
-                )
+                f"{dry_run_prefix}Enemy upload failed for `{cleaned_enemy_id}` "
+                f"in {elapsed}s!",
+                stderr,
             )
-            if stderr.strip():
-                error_preview = stderr.strip()[:500]
-                await interaction.followup.send(f"Error details:\n```\n{error_preview}\n```")
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
