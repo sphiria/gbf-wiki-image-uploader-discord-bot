@@ -261,6 +261,7 @@ weapon hit effects and nonstandard names cannot be inferred reliably; unresolved
 hit effects are reported and left unset. New naming patterns require extending
 the probes.
 The upload summary includes sheets/scripts uploaded, updated, existing, and planned counts
-and the final manifest status.
+and the final manifest status. If an animation upload fails, Discord shows the
+completed counts and manifest status alongside the error details.
 
 Restart or redeploy the bot to sync page type autocomplete. Use `/synccommands` if the command definition is stale.
