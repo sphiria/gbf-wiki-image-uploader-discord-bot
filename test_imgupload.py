@@ -72,9 +72,38 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     self.edit.await_args.args[1],
                     f"Upload failed for `Vira` (character_animation) in {elapsed}s!"
+                    "\n\n**Animations:**"
+                    "\n\u2022 Sheets: 0 uploaded, 0 updated, 0 existing"
+                    "\n\u2022 Scripts: 0 uploaded, 0 updated, 0 existing"
+                    "\n\u2022 Manifest: not published"
                     "\n\nError details:\n```\nError: Missing sheet\n```",
                 )
                 self.interaction.followup.send.assert_not_called()
+
+    async def test_partial_animation_failure(self):
+        def fail_after_progress(page):
+            self.worker._status_callback(
+                "animation_uploading",
+                animation={"sheets_uploaded": 3, "sheets_updated": 2, "sheets_existing": 15},
+            )
+            raise ValueError("Spritesheet update did not succeed: Npc ab 3040086000_01.png")
+
+        self.worker.check_character_animations.side_effect = fail_after_progress
+        await main.upload.callback(self.interaction, "character_animation", "Forte")
+        self.edit.assert_awaited_once()
+        summary = self.edit.await_args.args[1]
+        self.assertIn("Sheets: 3 uploaded, 2 updated, 15 existing", summary)
+        self.assertIn("Scripts: 0 uploaded, 0 updated, 0 existing", summary)
+        self.assertIn("Manifest: not published", summary)
+        self.assertIn("Error: Spritesheet update did not succeed: Npc ab 3040086000_01.png", summary)
+        self.assertNotIn("planned", summary)
+
+    async def test_static_failure_has_no_animation_counts(self):
+        self.worker.check_character.side_effect = ValueError("Static failure")
+        await main.upload.callback(self.interaction, "character", "Vira")
+        summary = self.edit.await_args.args[1]
+        self.assertIn("Error: Static failure", summary)
+        self.assertNotIn("Animations:", summary)
 
     async def test_static_summary(self):
         await main.upload.callback(self.interaction, "character", "Vira")

@@ -450,6 +450,21 @@ async def edit_public_message(msg: discord.Message, content: str) -> discord.Mes
         await refreshed.edit(content=content)
         return refreshed
 
+def format_animation_summary(counts: dict, *, include_planned: bool) -> str:
+    lines = ["**Animations:**"]
+    for kind in ("sheets", "scripts"):
+        line = (
+            f"• {kind.title()}: {counts.get(kind + '_uploaded', 0)} uploaded, "
+            f"{counts.get(kind + '_updated', 0)} updated, "
+            f"{counts.get(kind + '_existing', 0)} existing"
+        )
+        if include_planned:
+            line += f", {counts.get(kind + '_planned', 0)} planned"
+        lines.append(line)
+    lines.append(f"• Manifest: {counts.get('manifest', 'not published')}")
+    return "\n".join(lines)
+
+
 async def report_public_failure(msg: discord.Message, summary: str, stderr: str) -> None:
     """Keep the worker error on the persistent message even after interaction expiry."""
     preview = stderr.strip()[:500]
@@ -2050,13 +2065,7 @@ async def upload(
         if return_code == 0:
             summary = f"{dry_run_prefix}Upload completed for `{display_target}` ({page_type}) in {elapsed}s!\n"
             if page_type == "character_animation":
-                animation = status["animation"]
-                summary += (
-                    "**Animations:**\n"
-                    f"• Sheets: {animation['sheets_uploaded']} uploaded, {animation['sheets_updated']} updated, {animation['sheets_existing']} existing, {animation['sheets_planned']} planned\n"
-                    f"• Scripts: {animation['scripts_uploaded']} uploaded, {animation['scripts_updated']} updated, {animation['scripts_existing']} existing, {animation['scripts_planned']} planned\n"
-                    f"• Manifest: {animation.get('manifest', 'not published')}"
-                )
+                summary += format_animation_summary(status["animation"], include_planned=True)
             else:
                 downloaded = status.get("successful", 0)
                 processed = status.get("processed", 0)
@@ -2075,11 +2084,12 @@ async def upload(
 
             msg = await edit_public_message(msg, summary)
         else:
-            await report_public_failure(
-                msg,
-                f"{dry_run_prefix}Upload failed for `{display_target}` ({page_type}) in {elapsed}s!",
-                stderr,
-            )
+            summary = f"{dry_run_prefix}Upload failed for `{display_target}` ({page_type}) in {elapsed}s!"
+            if page_type == "character_animation":
+                summary += "\n\n" + format_animation_summary(
+                    status.get("animation", {}), include_planned=DRY_RUN
+                )
+            await report_public_failure(msg, summary, stderr)
 
     except Exception as e:
         elapsed = int(time.time() - start_time)
