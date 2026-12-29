@@ -1,5 +1,6 @@
 """Character animation publication using the existing wiki session and R2."""
 
+import hashlib
 import json
 import os
 import re
@@ -38,12 +39,13 @@ def ensure_sheet(owner, name, path, dry_run=False):
     content = Path(path).read_bytes()
     if len(content) < 24 or content[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("Invalid spritesheet PNG: " + name)
-    width, height = struct.unpack(">II", content[16:24])
+    if content[12:16] != b"IHDR" or not all(struct.unpack(">II", content[16:24])):
+        raise ValueError("Invalid spritesheet PNG header: " + name)
     response = owner._perform_wiki_action_with_retry(
         owner.wiki.api,
         "query",
         prop="imageinfo",
-        iiprop="size|mime",
+        iiprop="sha1|mime",
         titles="File:" + name,
         formatversion=2,
     )
@@ -53,12 +55,23 @@ def ensure_sheet(owner, name, path, dry_run=False):
     if info:
         actual = info[0]
         if (
-            actual.get("mime") != "image/png"
-            or actual.get("width") != width
-            or actual.get("height") != height
+            "redirect" in page
+            or actual.get("mime") != "image/png"
+            or not re.fullmatch(r"Npc (?:cjs|nsp|phit|ab) [A-Za-z0-9_]+\.png", name)
+            or not re.fullmatch(r"[a-fA-F0-9]{40}", actual.get("sha1") or "")
         ):
-            raise ValueError("Existing spritesheet dimensions/type differ: " + name)
-        return "existing"
+            raise ValueError("Cannot safely update existing spritesheet: " + name)
+        if actual["sha1"].lower() == hashlib.sha1(content).hexdigest():
+            return "existing"
+        if dry_run:
+            return "planned"
+        # Only reupload a confirmed animation PNG. Leave the file page intact.
+        result = owner._perform_wiki_action_with_retry(
+            owner.wiki.upload, BytesIO(content), filename=name, comment=UPLOAD_COMMENT, ignore=True
+        )
+        if result.get("result") != "Success":
+            raise ValueError("Spritesheet update did not succeed: " + name)
+        return "updated"
     if "missing" not in page:
         raise ValueError(
             "Spritesheet title exists without a real image; review manually: " + name
@@ -103,7 +116,7 @@ def publish(owner, npc, package, store, dry_run=False):
     counts = {
         kind + "_" + status: 0
         for kind in ("sheets", "scripts")
-        for status in ("uploaded", "existing", "planned")
+        for status in ("uploaded", "updated", "existing", "planned")
     }
     assets = sorted(
         {
@@ -132,6 +145,7 @@ def publish(owner, npc, package, store, dry_run=False):
         if kind != "manifest" and owner.delay > 0:
             time.sleep(owner.delay)
 
+    previous = None if dry_run else store.check_manifest(npc, package["records"])
     for name, path in package["sheets"].items():
         result = ensure_sheet(owner, name, path, dry_run)
         record_result("sheets", result)
@@ -148,7 +162,7 @@ def publish(owner, npc, package, store, dry_run=False):
         )
         record_result("scripts", result)
     # Same serialization and filenames as the bulk uploader; publish only when
-    # every image and script has succeeded. Existing differing objects are errors.
+    # every image and script has succeeded.
     manifest = {"version": 1, "id": npc, "variants": package["records"]}
     content = json.dumps(
         manifest, ensure_ascii=True, sort_keys=True, separators=(",", ":")
@@ -157,7 +171,7 @@ def publish(owner, npc, package, store, dry_run=False):
         "planned"
         if dry_run
         else store.put(
-            f"anim/{npc}/manifest.json", content, "application/json; charset=utf-8"
+            f"anim/{npc}/manifest.json", content, "application/json; charset=utf-8", previous
         )
     )
     record_result("manifest", result)

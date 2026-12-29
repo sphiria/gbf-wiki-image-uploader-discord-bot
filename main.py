@@ -2053,8 +2053,8 @@ async def upload(
                 animation = status["animation"]
                 summary += (
                     "**Animations:**\n"
-                    f"• Sheets: {animation['sheets_uploaded']} uploaded, {animation['sheets_existing']} existing, {animation['sheets_planned']} planned\n"
-                    f"• Scripts: {animation['scripts_uploaded']} uploaded, {animation['scripts_existing']} existing, {animation['scripts_planned']} planned\n"
+                    f"• Sheets: {animation['sheets_uploaded']} uploaded, {animation['sheets_updated']} updated, {animation['sheets_existing']} existing, {animation['sheets_planned']} planned\n"
+                    f"• Scripts: {animation['scripts_uploaded']} uploaded, {animation['scripts_updated']} updated, {animation['scripts_existing']} existing, {animation['scripts_planned']} planned\n"
                     f"• Manifest: {animation.get('manifest', 'not published')}"
                 )
             else:

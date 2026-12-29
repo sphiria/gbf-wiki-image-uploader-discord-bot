@@ -1011,10 +1011,13 @@ Most changes should preserve existing command contracts, wiki filename conventio
 - Animation sheets are physical canonical files. Do NOT use the general
   redirect/move duplicate-family registry: the player computes hashed image URLs
   and cannot resolve file-page redirects. User explicitly requested no redirects.
-- Existing sheet dimensions/type are checked, preserving optimized files. Existing
-  conflicting names abort. Never overwrite/delete/move existing animation files.
-- R2 writes are conditional create-only within `anim/<10-digit NPC ID>/`; exact
-  content matches skip, differing content fails, manifest publishes last.
+- CDN animation PNGs are authoritative. Skip matching SHA-1 hashes and reupload changed
+  canonical animation PNGs as new revisions, including compression-only differences.
+  Preserve page text and never overwrite redirects, non-PNGs or unrelated titles.
+- Within `anim/<10-digit NPC ID>/`, skip identical R2 objects and update changed scripts
+  without backups. Use conditional creates and ETag-guarded replacements. Reject invalid
+  existing manifests or missing previous variants before publication. Publish the manifest last.
+- Report uploaded, updated, existing and planned counts for sheets and scripts.
 - Game discovery and downloads use PROXY_URL; wiki and R2 do not. Reuse wiki session and its API
   retry helper. Preserve 5s bot pacing. DRY_RUN prohibits both wiki and R2 writes.
 - R2 environment settings: R2_ENDPOINT_URL, R2_BUCKET, R2_API_TOKEN, optional

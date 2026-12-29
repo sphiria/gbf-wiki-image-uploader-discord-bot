@@ -1,3 +1,4 @@
+import hashlib
 import json
 import struct
 import tempfile
@@ -24,7 +25,7 @@ class AnimationTests(unittest.TestCase):
         self.folder = Path(self.temp.name)
         self.png = self.folder / "sheet.png"
         self.png.write_bytes(
-            b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + struct.pack(">II", 12, 20)
+            b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 12, 20)
         )
         self.script = self.folder / "npc_3040120000_01.js"
         self.script.write_text("var exported = true;")
@@ -142,28 +143,51 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(variant["effects"][effect]["imageIds"], [effect])
         self.assertNotIn("dependencies", variant)
 
-    def test_existing_optimized_png_is_skipped(self):
-        self.owner.wiki.api.return_value = {
-            "query": {
-                "pages": [
-                    {"imageinfo": [{"mime": "image/png", "width": 12, "height": 20}]}
-                ]
-            }
-        }
-        self.assertEqual(
-            animations.ensure_sheet(self.owner, "Npc cjs x.png", self.png), "existing"
-        )
+    def test_existing_identical_png_is_skipped(self):
+        info = {"mime": "image/png", "sha1": hashlib.sha1(self.png.read_bytes()).hexdigest()}
+        self.owner.wiki.api.return_value = {"query": {"pages": [{"imageinfo": [info]}]}}
+        self.assertEqual(animations.ensure_sheet(self.owner, "Npc cjs x.png", self.png), "existing")
         self.owner.wiki.upload.assert_not_called()
 
-    def test_redirect_and_wrong_dimensions_are_not_overwritten(self):
+    def test_changed_png_reuploads_even_for_same_dimensions(self):
+        for width in (12, 13):
+            info = {"mime": "image/png", "sha1": "a" * 40, "width": width, "height": 20}
+            self.owner.wiki.api.return_value = {"query": {"pages": [{"imageinfo": [info]}]}}
+            name = "Npc ab 3040086000_01.png"
+            self.assertEqual(animations.ensure_sheet(self.owner, name, self.png, True), "planned")
+            self.owner.wiki.upload.assert_not_called()
+            self.assertEqual(animations.ensure_sheet(self.owner, name, self.png), "updated")
+            self.assertEqual(self.owner.wiki.upload.call_args.kwargs, {
+                "filename": name, "comment": "Uploaded by VyrnBot", "ignore": True,
+            })
+            self.owner.wiki.upload.reset_mock()
+
+    def test_unsafe_targets_are_not_overwritten(self):
         for page in [
             {"redirect": True},
-            {"imageinfo": [{"mime": "image/png", "width": 13, "height": 20}]},
+            {"imageinfo": [{"mime": "image/jpeg", "sha1": "a" * 40}]},
+            {"imageinfo": [{"mime": "image/png"}]},
         ]:
             self.owner.wiki.api.return_value = {"query": {"pages": [page]}}
             with self.assertRaises(ValueError):
                 animations.ensure_sheet(self.owner, "Npc cjs x.png", self.png)
         self.owner.wiki.upload.assert_not_called()
+
+    def test_reupload_restricted_to_animation_titles(self):
+        info = {"mime": "image/png", "sha1": "a" * 40}
+        self.owner.wiki.api.return_value = {"query": {"pages": [{"imageinfo": [info]}]}}
+        with self.assertRaises(ValueError):
+            animations.ensure_sheet(self.owner, "Npc zoom 3040120000_01.png", self.png)
+        self.owner.wiki.upload.assert_not_called()
+
+    def test_failed_reupload_stops_before_r2_writes(self):
+        info = {"mime": "image/png", "sha1": "a" * 40}
+        self.owner.wiki.api.return_value = {"query": {"pages": [{"imageinfo": [info]}]}}
+        self.owner.wiki.upload.return_value = {"result": "Warning"}
+        store = Mock()
+        with self.assertRaisesRegex(ValueError, "Spritesheet update did not succeed"):
+            animations.publish(self.owner, "3040120000", self.package, store)
+        store.put.assert_not_called()
 
     def test_duplicate_warning_keeps_physical_canonical(self):
         self.owner.wiki.upload.return_value = {
@@ -264,7 +288,7 @@ class AnimationTests(unittest.TestCase):
             downloader.session.proxies["https"], "http://user:pass@localhost:8888"
         )
 
-    def test_r2_skip_conflict_and_conditional_create(self):
+    def test_r2_skip_update_and_conditional_create(self):
         store = object.__new__(R2Store)
         store.bucket = "test"
         store.client = Mock()
@@ -273,9 +297,11 @@ class AnimationTests(unittest.TestCase):
             store.put("anim/3040120000/test.js", b"same", "text/javascript"), "existing"
         )
         store.client.put_object.assert_not_called()
-        store.client.get_object.return_value = {"Body": BytesIO(b"other")}
-        with self.assertRaises(ValueError):
-            store.put("anim/3040120000/test.js", b"same", "text/javascript")
+        store.client.get_object.return_value = {"Body": BytesIO(b"other"), "ETag": "old"}
+        key = "anim/3040086000/ab_3040086000_01.js"
+        self.assertEqual(store.put(key, b"latest", "text/javascript"), "updated")
+        self.assertEqual(store.client.put_object.call_args.kwargs["IfMatch"], "old")
+        self.assertEqual(store.client.put_object.call_args.kwargs["Body"], b"latest")
         store.client.get_object.side_effect = ClientError(
             {
                 "Error": {"Code": "NoSuchKey"},
@@ -289,6 +315,41 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(store.client.put_object.call_args.kwargs["IfNoneMatch"], "*")
         with self.assertRaises(ValueError):
             store.put("other/test.js", b"x", "text/javascript")
+
+    def test_manifest_guard_before_any_writes(self):
+        store = object.__new__(R2Store)
+        store.bucket = "test"
+        store.client = Mock()
+        npc = "3040120000"
+        for body in [b"broken", json.dumps({"version": 1, "id": npc, "variants": {"02": {}}}).encode()]:
+            store.client.get_object.return_value = {"Body": BytesIO(body), "ETag": "old"}
+            with self.assertRaises(ValueError):
+                animations.publish(self.owner, npc, self.package, store)
+        self.owner.wiki.upload.assert_not_called()
+        store.client.put_object.assert_not_called()
+
+    def test_manifest_update_last_and_concurrent_change(self):
+        store = object.__new__(R2Store)
+        store.bucket = "test"
+        store.client = Mock()
+        npc = "3040120000"
+        old = json.dumps({"version": 1, "id": npc, "variants": {"01": {}}}).encode()
+        store.client.get_object.side_effect = [
+            {"Body": BytesIO(old), "ETag": "manifest-tag"},
+            {"Body": BytesIO(b"old script"), "ETag": "script-tag"},
+        ]
+        counts = animations.publish(self.owner, npc, self.package, store)
+        self.assertEqual(counts["scripts_updated"], 1)
+        self.assertEqual(counts["manifest"], "updated")
+        writes = store.client.put_object.call_args_list
+        self.assertEqual([call.kwargs["IfMatch"] for call in writes], ["script-tag", "manifest-tag"])
+        store.client.put_object.side_effect = ClientError(
+            {"Error": {"Code": "PreconditionFailed"}, "ResponseMetadata": {"HTTPStatusCode": 412}},
+            "PutObject",
+        )
+        with self.assertRaisesRegex(ValueError, "changed during upload"):
+            store.put(f"anim/{npc}/manifest.json", b"new", "application/json", (old, "manifest-tag"))
+        self.assertEqual(store.client.put_object.call_count, 3)
 
     def test_static_character_scans_skip_animations(self):
         owner = WikiImages.__new__(WikiImages)
