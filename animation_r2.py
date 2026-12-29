@@ -1,4 +1,4 @@
-"""Conditional, create-only storage for animation assets on Cloudflare R2."""
+"""Conditional storage for animation assets on Cloudflare R2."""
 
 import hashlib
 import json
@@ -147,25 +147,56 @@ class R2Store:
             ),
         )
 
-    def put(self, key, content, content_type):
+    @staticmethod
+    def _validate_key(key):
         if not re.fullmatch(r"anim/\d{10}/(?:[A-Za-z0-9_]+\.js|manifest\.json)", key):
             raise ValueError("Invalid animation object key")
+
+    def _read(self, key):
+        self._validate_key(key)
         try:
             result = self.client.get_object(Bucket=self.bucket, Key=key)
         except ClientError as error:
             if error.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
                 raise
-        else:
-            with result["Body"] as body:
-                if body.read() != content:
-                    raise ValueError("Existing object differs: " + key)
+            return None, None
+        with result["Body"] as body:
+            return body.read(), result.get("ETag")
+
+    def check_manifest(self, npc, records):
+        """Check variant coverage before publishing and retain the ETag for the final write."""
+        previous = self._read(f"anim/{npc}/manifest.json")
+        if previous[0] is not None:
+            try:
+                manifest = json.loads(previous[0])
+                if (
+                    manifest["id"] != npc
+                    or manifest["version"] != 1
+                    or not isinstance(manifest["variants"], dict)
+                ):
+                    raise ValueError
+            except (ValueError, TypeError, KeyError):
+                raise ValueError(f"Invalid existing animation manifest for {npc}") from None
+            missing = manifest["variants"].keys() - records.keys()
+            if missing:
+                raise ValueError("Animation update would remove variants: " + ", ".join(sorted(missing)))
+        return previous
+
+    def put(self, key, content, content_type, previous=None):
+        if previous is not None:
+            self._validate_key(key)
+        existing, etag = self._read(key) if previous is None else previous
+        if existing == content:
             return "existing"
+        if existing is not None and not etag:
+            raise ValueError("Missing ETag for animation object: " + key)
+        condition = {"IfNoneMatch": "*"} if existing is None else {"IfMatch": etag}
         try:
             self.client.put_object(
                 Bucket=self.bucket,
                 Key=key,
                 Body=content,
-                IfNoneMatch="*",
+                **condition,
                 ContentType=content_type,
                 CacheControl="public, max-age=86400",
                 Metadata={"sha256": hashlib.sha256(content).hexdigest()},
@@ -173,5 +204,5 @@ class R2Store:
         except ClientError as error:
             if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
                 raise
-            return self.put(key, content, content_type)
-        return "uploaded"
+            raise ValueError("Animation object changed during upload, retry: " + key) from None
+        return "uploaded" if existing is None else "updated"

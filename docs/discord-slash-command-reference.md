@@ -231,11 +231,12 @@ including `artifact`.
   animation index or viewer is queried.
 - Downloads game JS, asset manifests and PNGs through `PROXY_URL` only.
 - Uploads exact canonical spritesheet files through the existing wiki login/API.
-  Matching existing PNG dimensions/type are skipped (compatible with optimized
-  images). No animation redirects, moves, overwrites, or deletions are performed.
-- Publishes registered JS to `anim/<npc-id>/<asset>.js` on R2 and `manifest.json`
-  last. Byte-identical R2 objects are skipped; differing objects stop the animation
-  upload instead of being overwritten. Earlier successful uploads remain for reruns.
+  Matching SHA-1 hashes are skipped. Changed CDN PNGs, including compression-only
+  changes, become new wiki revisions at the same title. No redirects, moves or deletions.
+- Updates changed registered JS at `anim/<npc-id>/<asset>.js` in R2 without backups.
+  The bot skips identical objects and writes `manifest.json` last. It stops before
+  publication if the existing manifest is invalid or would lose a variant.
+  Earlier successful writes remain if a later upload fails.
 - `DRY_RUN=true` prepares and reports the animation package without wiki/R2 writes
   and does not require R2 credentials. Game downloads still require the proxy.
 - Missing required game assets are reported as failures;
@@ -258,8 +259,8 @@ preparation. Explicit `.js` references are followed with a dependency limit.
 The public game CDN has no complete NPC-to-effect listing. Unreferenced shared
 weapon hit effects and nonstandard names cannot be inferred reliably; unresolved
 hit effects are reported and left unset. New naming patterns require extending
-the probes. Existing differing R2 manifests still stop rather than being overwritten.
-The upload summary includes sheets/scripts uploaded, existing, and planned counts
+the probes.
+The upload summary includes sheets/scripts uploaded, updated, existing, and planned counts
 and the final manifest status.
 
 Restart or redeploy the bot to sync page type autocomplete. Use `/synccommands` if the command definition is stale.

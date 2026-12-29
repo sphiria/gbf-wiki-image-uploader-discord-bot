@@ -45,16 +45,16 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_animation_summary(self):
         self.worker.check_character_animations.return_value = {
-            "sheets_uploaded": 2, "sheets_existing": 3, "sheets_planned": 0,
-            "scripts_uploaded": 1, "scripts_existing": 4, "scripts_planned": 0,
+            "sheets_uploaded": 2, "sheets_updated": 5, "sheets_existing": 3, "sheets_planned": 0,
+            "scripts_uploaded": 1, "scripts_updated": 6, "scripts_existing": 4, "scripts_planned": 0,
             "manifest": "uploaded",
         }
         await main.upload.callback(self.interaction, "character_animation", "Vira")
         self.worker.check_character_animations.assert_called_once_with(self.page)
         self.worker.check_character.assert_not_called()
         summary = self.edit.await_args.args[1]
-        self.assertIn("Sheets: 2 uploaded, 3 existing, 0 planned", summary)
-        self.assertIn("Scripts: 1 uploaded, 4 existing, 0 planned", summary)
+        self.assertIn("Sheets: 2 uploaded, 5 updated, 3 existing, 0 planned", summary)
+        self.assertIn("Scripts: 1 uploaded, 6 updated, 4 existing, 0 planned", summary)
         self.assertIn("Manifest: uploaded", summary)
         self.assertNotIn("Images", summary)
         self.assertNotIn("Total URLs", summary)
